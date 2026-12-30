@@ -108,7 +108,8 @@ The transaction is read from Paddle with your API key, so only a transaction on 
 ### Managing a subscription
 
 ```php
-// move to another tier now. Paddle bills or credits the difference.
+// move to another tier now. Paddle bills or credits the difference,
+// or bills nothing yet if the customer is still on a trial.
 billing()->changeSubscription(['id' => $newPriceId]);
 
 // cancel when the paid period ends

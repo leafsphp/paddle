@@ -294,7 +294,8 @@ class Paddle implements BillingProvider
      *
      * The customer is moved straight away and Paddle bills or credits the
      * difference. Pass `proration` to pick another of Paddle's proration
-     * modes, for example `prorated_next_billing_period`.
+     * modes, for example `prorated_next_billing_period`. A trial is always
+     * moved without billing, since that is the only mode Paddle allows.
      */
     public function changeSubscription(array $data): bool
     {
@@ -309,9 +310,15 @@ class Paddle implements BillingProvider
         }
 
         try {
-            $this->provider->patch('/subscriptions/' . rawurlencode($subscriptionId), [
+            $path = '/subscriptions/' . rawurlencode($subscriptionId);
+
+            // asked from Paddle, since the saved status can lag behind a
+            // trial that just ended and the upgrade would go unbilled
+            $onTrial = ($this->provider->get($path)['status'] ?? null) === 'trialing';
+
+            $this->provider->patch($path, [
                 'items' => [['price_id' => $tier['id'], 'quantity' => 1]],
-                'proration_billing_mode' => $data['proration'] ?? 'prorated_immediately',
+                'proration_billing_mode' => $onTrial ? 'do_not_bill' : ($data['proration'] ?? 'prorated_immediately'),
             ]);
         } catch (\Throwable $th) {
             $this->errors[] = $th->getMessage();

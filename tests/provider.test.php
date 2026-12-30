@@ -30,6 +30,73 @@ function paddleJson(int $status, array $body): Response
     return new Response($status, ['Content-Type' => 'application/json'], json_encode($body));
 }
 
+/**
+ * A driver with two tiers, whose signed-in user is subscribed to Starter
+ */
+function paddleSubscriber(array $responses, array &$history): Paddle
+{
+    if (!function_exists('StoragePath')) {
+        function StoragePath($path = '')
+        {
+            return sys_get_temp_dir() . '/leaf-paddle-tests/' . $path;
+        }
+    }
+
+    if (!function_exists('db')) {
+        function db()
+        {
+            static $db = null;
+
+            return $db ??= new \Leaf\Db();
+        }
+    }
+
+    if (!function_exists('auth')) {
+        function auth()
+        {
+            return new class () {
+                public function user()
+                {
+                    return new class () {
+                        public function subscription()
+                        {
+                            return db()->select('subscriptions')->first();
+                        }
+                    };
+                }
+            };
+        }
+    }
+
+    $catalog = StoragePath('billing/paddle.json');
+
+    if (!is_dir(dirname($catalog))) {
+        mkdir(dirname($catalog), 0777, true);
+    }
+
+    file_put_contents($catalog, json_encode([
+        'sandbox' => true,
+        'products' => [],
+        'tiers' => [
+            'pri_starter' => ['id' => 'pri_starter', 'name' => 'Starter', 'billingPeriod' => 'monthly'],
+            'pri_pro' => ['id' => 'pri_pro', 'name' => 'Pro', 'billingPeriod' => 'monthly'],
+        ],
+    ]));
+
+    db()->connect(['dbtype' => 'sqlite', 'dbname' => ':memory:']);
+    db()->query('CREATE TABLE IF NOT EXISTS subscriptions (id INTEGER PRIMARY KEY, name TEXT, plan_id TEXT, subscription_id TEXT)')->execute();
+    db()->delete('subscriptions')->execute();
+    db()->insert('subscriptions')->params(['name' => 'Starter', 'plan_id' => 'pri_starter', 'subscription_id' => 'sub_01'])->execute();
+
+    $stack = HandlerStack::create(new MockHandler($responses));
+    $stack->push(Middleware::history($history));
+
+    return new Paddle(['connection' => [
+        'secrets.apiKey' => 'pdl_sdbx_apikey_test',
+        'client' => new Client(['handler' => $stack, 'base_uri' => Provider::SANDBOX_URL]),
+    ]]);
+}
+
 describe('talking to Paddle', function () {
     test('requests carry the key and the API version', function () {
         $history = [];
@@ -224,5 +291,60 @@ describe('tiers and prices', function () {
         expect($payload['unit_price'])->toBe(['amount' => '30000', 'currency_code' => 'USD']);
         expect($payload)->not->toHaveKey('billing_cycle');
         expect($payload)->not->toHaveKey('trial_period');
+    });
+});
+
+describe('changing a subscription', function () {
+    test('an active subscription is prorated straight away', function () {
+        $history = [];
+        $paddle = paddleSubscriber([
+            paddleJson(200, ['data' => ['id' => 'sub_01', 'status' => 'active']]),
+            paddleJson(200, ['data' => ['id' => 'sub_01']]),
+        ], $history);
+
+        expect($paddle->changeSubscription(['id' => 'pri_pro']))->toBeTrue();
+        expect(end($history)['request']->getMethod())->toBe('PATCH');
+        expect(end($history)['request']->getUri()->getPath())->toBe('/subscriptions/sub_01');
+        expect(json_decode((string) end($history)['request']->getBody(), true))->toBe([
+            'items' => [['price_id' => 'pri_pro', 'quantity' => 1]],
+            'proration_billing_mode' => 'prorated_immediately',
+        ]);
+        expect(db()->select('subscriptions')->first()['plan_id'])->toBe('pri_pro');
+    });
+
+    test('an active subscription uses the proration that was asked for', function () {
+        $history = [];
+        $paddle = paddleSubscriber([
+            paddleJson(200, ['data' => ['id' => 'sub_01', 'status' => 'active']]),
+            paddleJson(200, ['data' => ['id' => 'sub_01']]),
+        ], $history);
+
+        $paddle->changeSubscription(['id' => 'pri_pro', 'proration' => 'full_immediately']);
+
+        expect(json_decode((string) end($history)['request']->getBody(), true)['proration_billing_mode'])->toBe('full_immediately');
+    });
+
+    test('a trial is moved without billing, whatever proration was asked for', function () {
+        foreach ([[], ['proration' => 'full_immediately']] as $options) {
+            $history = [];
+            $paddle = paddleSubscriber([
+                paddleJson(200, ['data' => ['id' => 'sub_01', 'status' => 'trialing']]),
+                paddleJson(200, ['data' => ['id' => 'sub_01']]),
+            ], $history);
+
+            expect($paddle->changeSubscription(['id' => 'pri_pro'] + $options))->toBeTrue();
+            expect(json_decode((string) end($history)['request']->getBody(), true)['proration_billing_mode'])->toBe('do_not_bill');
+            expect(db()->select('subscriptions')->first()['plan_id'])->toBe('pri_pro');
+        }
+    });
+
+    test('nothing changes when the subscription cannot be read', function () {
+        $history = [];
+        $paddle = paddleSubscriber([paddleJson(404, ['error' => ['detail' => 'Not found']])], $history);
+
+        expect($paddle->changeSubscription(['id' => 'pri_pro']))->toBeFalse();
+        expect($paddle->errors())->toBe(['Not found']);
+        expect($history)->toHaveCount(1);
+        expect(db()->select('subscriptions')->first()['plan_id'])->toBe('pri_starter');
     });
 });
