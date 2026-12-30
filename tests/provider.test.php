@@ -217,6 +217,19 @@ describe('tiers and prices', function () {
         ]);
     });
 
+    test('each billing period can be added to a date', function () {
+        $ends = [
+            'daily' => '2026-01-16',
+            'weekly' => '2026-01-22',
+            'monthly' => '2026-02-15',
+            'yearly' => '2027-01-15',
+        ];
+
+        foreach ($ends as $period => $end) {
+            expect(tick('2026-01-15')->add(1, Paddle::interval($period))->format('YYYY-MM-DD'))->toBe($end);
+        }
+    });
+
     test('a one-time tier becomes a price with no billing cycle', function () {
         $tier = Paddle::tierPrices([['name' => 'Lifetime', 'trialDays' => 5, 'price' => 300]], 'USD')['Lifetime:one-time'];
         $payload = Paddle::pricePayload($tier, 'pro_02');
