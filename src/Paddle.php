@@ -270,7 +270,7 @@ class Paddle implements BillingProvider
             'payment_session_id' => $session->id,
             'status' => Subscription::STATUS_INCOMPLETE,
             'start_date' => tick()->format('YYYY-MM-DD HH:mm:ss'),
-            'end_date' => tick()->add(1, rtrim($tier['billingPeriod'], 'ly'))->format('YYYY-MM-DD HH:mm:ss'),
+            'end_date' => tick()->add(1, static::interval($tier['billingPeriod']))->format('YYYY-MM-DD HH:mm:ss'),
             'trial_ends_at' => $trialDays ? tick()->add($trialDays, 'days')->format('YYYY-MM-DD HH:mm:ss') : null,
         ];
 
@@ -719,6 +719,14 @@ class Paddle implements BillingProvider
         }
 
         return $payload;
+    }
+
+    /**
+     * The unit of time a billing period lasts, for example `day` for `daily`
+     */
+    public static function interval(string $period): string
+    {
+        return static::INTERVALS[$period] ?? rtrim($period, 'ly');
     }
 
     /**
