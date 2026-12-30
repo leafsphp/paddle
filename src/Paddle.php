@@ -33,7 +33,7 @@ class Paddle implements BillingProvider
     /**
      * Currencies Paddle counts in whole units
      */
-    public const ZERO_DECIMAL = ['JPY', 'KRW'];
+    public const ZERO_DECIMAL = ['CLP', 'JPY', 'KRW', 'VND'];
 
     /**
      * Config for billing
