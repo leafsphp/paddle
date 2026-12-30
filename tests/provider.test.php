@@ -197,9 +197,11 @@ describe('tiers and prices', function () {
         expect($prices['Starter:yearly']['amount'])->toBe(20000);
     });
 
-    test('yen and won are counted in whole units', function () {
+    test('currencies without decimals are counted in whole units', function () {
         expect(Paddle::minorUnits(1500, 'JPY'))->toBe(1500);
         expect(Paddle::minorUnits(9900, 'krw'))->toBe(9900);
+        expect(Paddle::minorUnits(9990, 'CLP'))->toBe(9990);
+        expect(Paddle::minorUnits(250000, 'VND'))->toBe(250000);
         expect(Paddle::minorUnits(19.99, 'USD'))->toBe(1999);
     });
 
